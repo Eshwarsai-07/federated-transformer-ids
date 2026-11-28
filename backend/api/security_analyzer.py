@@ -7,20 +7,22 @@ from pathlib import Path
 from typing import Any
 from pydantic import BaseModel, Field
 
-# Automatically load .env if present in project root
-_env_file = Path(__file__).resolve().parent.parent / ".env"
-if _env_file.is_file():
-    try:
-        with open(_env_file, "r", encoding="utf-8") as _f:
-            for _line in _f:
-                _line = _line.strip()
-                if _line and not _line.startswith("#") and "=" in _line:
-                    _k, _v = _line.split("=", 1)
-                    _k, _v = _k.strip(), _v.strip()
-                    if _k not in os.environ:
-                        os.environ[_k] = _v
-    except Exception:
-        pass
+# Automatically load .env if present in backend or project root
+_base_dir = Path(__file__).resolve().parent.parent
+_env_files = [_base_dir / ".env", _base_dir.parent / ".env"]
+for _env_file in _env_files:
+    if _env_file.is_file():
+        try:
+            with open(_env_file, "r", encoding="utf-8") as _f:
+                for _line in _f:
+                    _line = _line.strip()
+                    if _line and not _line.startswith("#") and "=" in _line:
+                        _k, _v = _line.split("=", 1)
+                        _k, _v = _k.strip(), _v.strip()
+                        if _k not in os.environ:
+                            os.environ[_k] = _v
+        except Exception:
+            pass
 
 from data.retrieval.retriever import SecurityKnowledgeRetriever, RetrievedChunk
 
