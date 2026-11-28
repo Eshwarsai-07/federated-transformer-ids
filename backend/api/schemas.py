@@ -31,6 +31,7 @@ class ZeroDayContext(BaseModel):
 
 
 class ExplainRequest(BaseModel):
+    incident_id: str | None = Field(default=None, description="Optional incident ID to associate this SHAP explanation with")
     features: dict[str, Any]
     target_class: str | None = None
 

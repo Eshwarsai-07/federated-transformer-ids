@@ -672,6 +672,16 @@ def explain(
             ood_threshold=OOD_THRESHOLD
         )
 
+        # 4. Optional association with existing incident
+        if request.incident_id:
+            incident = db.query(Incident).filter(
+                Incident.incident_id == request.incident_id,
+                Incident.user_id == current_user.id
+            ).first()
+            if incident:
+                incident.shap_explanation = explanation.model_dump()
+                db.commit()
+
         return explanation
 
     except (ValueError, TypeError, KeyError) as e:

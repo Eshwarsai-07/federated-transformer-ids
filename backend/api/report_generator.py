@@ -7,6 +7,7 @@ Uses an in-memory BytesIO buffer without writing files to disk.
 """
 
 import io
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 from xml.sax.saxutils import escape as xml_escape
@@ -71,10 +72,31 @@ class NumberedCanvas(canvas.Canvas):
 
 
 def _sanitize(val: Any) -> str:
-    """Escapes special XML/HTML entities for ReportLab Paragraphs."""
+    """Escapes special XML/HTML entities for ReportLab Paragraphs and replaces unsupported characters."""
     if val is None:
         return "N/A"
-    return xml_escape(str(val))
+    text = str(val)
+    # Replace non-standard unicode dashes / quotes that might break ReportLab Helvetica
+    text = text.replace("\u2011", "-").replace("\u2013", "-").replace("\u2014", "-")
+    text = text.replace("\u2018", "'").replace("\u2019", "'").replace("\u201c", '"').replace("\u201d", '"')
+    return xml_escape(text)
+
+
+def _parse_json_field(val: Any) -> Optional[Any]:
+    """Helper to safely extract JSON dict/list whether stored as string or already parsed."""
+    if val is None:
+        return None
+    if isinstance(val, (dict, list)):
+        return val
+    if isinstance(val, str):
+        val_str = val.strip()
+        if not val_str:
+            return None
+        try:
+            return json.loads(val_str)
+        except Exception:
+            return None
+    return None
 
 
 def generate_incident_pdf(incident: Any) -> bytes:
@@ -109,31 +131,43 @@ def generate_incident_pdf(incident: Any) -> bytes:
         "DocTitle",
         parent=styles["Heading1"],
         fontName="Helvetica-Bold",
-        fontSize=20,
-        leading=24,
+        fontSize=18,
+        leading=22,
         textColor=primary_color,
-        spaceAfter=4
+        spaceAfter=3
     )
 
     subtitle_style = ParagraphStyle(
         "DocSubtitle",
         parent=styles["Normal"],
         fontName="Helvetica",
-        fontSize=10,
-        leading=14,
+        fontSize=9.5,
+        leading=13,
         textColor=text_muted,
-        spaceAfter=12
+        spaceAfter=10
     )
 
     h1_style = ParagraphStyle(
         "Heading1_Custom",
         parent=styles["Heading2"],
         fontName="Helvetica-Bold",
-        fontSize=12,
-        leading=16,
+        fontSize=11.5,
+        leading=15,
         textColor=brand_blue,
-        spaceBefore=14,
-        spaceAfter=6,
+        spaceBefore=12,
+        spaceAfter=5,
+        keepWithNext=True
+    )
+
+    h2_style = ParagraphStyle(
+        "Heading2_Custom",
+        parent=styles["Heading3"],
+        fontName="Helvetica-Bold",
+        fontSize=9.5,
+        leading=13,
+        textColor=colors.HexColor("#334155"),
+        spaceBefore=7,
+        spaceAfter=3,
         keepWithNext=True
     )
 
@@ -212,7 +246,7 @@ def generate_incident_pdf(incident: Any) -> bytes:
         ('RIGHTPADDING', (0, 0), (-1, -1), 6),
     ]))
     story.append(header_table)
-    story.append(Spacer(1, 10))
+    story.append(Spacer(1, 8))
 
     # -------------------------------------------------------------------------
     # B. Executive Summary Card
@@ -227,7 +261,6 @@ def generate_incident_pdf(incident: Any) -> bytes:
     is_anomaly = bool(getattr(incident, "anomaly_detected", False))
     anomaly_score = float(getattr(incident, "anomaly_score", 0.0))
 
-    # Determine badge color based on risk level
     if risk_level == "CRITICAL":
         risk_color = colors.HexColor("#DC2626")  # Red 600
         risk_bg = colors.HexColor("#FEF2F2")
@@ -267,8 +300,8 @@ def generate_incident_pdf(incident: Any) -> bytes:
         ('BACKGROUND', (0, 0), (-1, -1), risk_bg),
         ('BOX', (0, 0), (-1, -1), 1, risk_color),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
-        ('TOPPADDING', (0, 0), (-1, -1), 5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('TOPPADDING', (0, 0), (-1, -1), 4),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
         ('LEFTPADDING', (0, 0), (-1, -1), 8),
         ('RIGHTPADDING', (0, 0), (-1, -1), 8),
     ]))
@@ -284,7 +317,7 @@ def generate_incident_pdf(incident: Any) -> bytes:
     )
     story.append(Spacer(1, 4))
     story.append(Paragraph(summary_text, body_style))
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 6))
 
     # -------------------------------------------------------------------------
     # C. Model Prediction & Uncertainty Quantification
@@ -295,7 +328,8 @@ def generate_incident_pdf(incident: Any) -> bytes:
     mutual_info = float(getattr(incident, "mutual_information", 0.0))
     attack_prob = float(getattr(incident, "attack_probability", 0.0)) * 100.0
 
-    class_probs = getattr(incident, "class_probabilities", {}) or {}
+    class_probs_raw = getattr(incident, "class_probabilities", None)
+    class_probs = _parse_json_field(class_probs_raw) or {}
     prob_strs = []
     if isinstance(class_probs, dict):
         for cname, pval in class_probs.items():
@@ -324,13 +358,13 @@ def generate_incident_pdf(incident: Any) -> bytes:
         ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
         ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
         ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
-        ('TOPPADDING', (0, 0), (-1, -1), 4),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+        ('TOPPADDING', (0, 0), (-1, -1), 3),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
         ('LEFTPADDING', (0, 0), (-1, -1), 6),
         ('RIGHTPADDING', (0, 0), (-1, -1), 6),
     ]))
     story.append(unc_table)
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 6))
 
     # -------------------------------------------------------------------------
     # D. Anomaly & Zero-Day Detection
@@ -338,47 +372,58 @@ def generate_incident_pdf(incident: Any) -> bytes:
     story.append(Paragraph("3. Anomaly & Zero-Day Out-of-Distribution Analysis", h1_style))
     anomaly_desc = (
         f"<b>Anomaly Detected:</b> {'YES' if is_anomaly else 'NO'} | "
-        f"<b>Autoencoder Metric:</b> {anomaly_score:.4f}<br/>"
+        f"<b>Autoencoder Reconstruction Distance:</b> {anomaly_score:.4f}<br/>"
         "<i>Contextual Disclaimer:</i> The anomaly detection head evaluates reconstructed latent error against the "
         "empirical normal distribution. An anomaly flag indicates statistical deviation from known training patterns, "
         "which can indicate a novel zero-day attack or previously unseen benign protocol variance. "
         "It should be corroborated with network logs rather than treated as conclusive proof of breach."
     )
     story.append(Paragraph(anomaly_desc, body_style))
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 6))
 
     # -------------------------------------------------------------------------
     # E. SHAP Feature Attribution
     # -------------------------------------------------------------------------
     story.append(Paragraph("4. Explainable AI: SHAP Feature Attributions", h1_style))
-    shap_data = getattr(incident, "shap_explanation", None)
+    shap_raw = getattr(incident, "shap_explanation", None)
+    shap_data = _parse_json_field(shap_raw)
 
     top_features = []
     if isinstance(shap_data, dict):
         top_features = shap_data.get("top_features", [])
 
     if top_features and isinstance(top_features, list):
+        target_class_display = shap_data.get("explanation_target") or shap_data.get("predicted_class") or pred_class
+        base_val = shap_data.get("base_value")
+        base_val_str = f" | <b>Base Value:</b> {base_val:.4f}" if isinstance(base_val, (int, float)) else ""
+        story.append(Paragraph(f"<b>Explanation Target:</b> {_sanitize(target_class_display)}{base_val_str}", body_style))
+        story.append(Spacer(1, 3))
+
         shap_table_rows = [
             [
                 Paragraph("<b>Feature Name</b>", body_bold),
                 Paragraph("<b>Observed Value</b>", body_bold),
                 Paragraph("<b>SHAP Attribution</b>", body_bold),
-                Paragraph("<b>Impact Direction</b>", body_bold)
+                Paragraph("<b>Contribution Impact</b>", body_bold)
             ]
         ]
-        for feat in top_features[:8]:
+        for feat in top_features[:10]:
             fname = str(feat.get("feature", "Unknown"))
             rval = str(feat.get("raw_value", "N/A"))
-            sval = float(feat.get("shap_value", 0.0))
+            try:
+                sval = float(feat.get("shap_value", 0.0))
+                sval_str = f"{sval:+.4f}"
+            except Exception:
+                sval_str = str(feat.get("shap_value", "0.0"))
             contrib = str(feat.get("contribution", "Attribution"))
             shap_table_rows.append([
-                Paragraph(_sanitize(fname), body_style),
+                Paragraph(f"<code>{_sanitize(fname)}</code>", body_style),
                 Paragraph(_sanitize(rval), body_style),
-                Paragraph(f"{sval:+.4f}", body_style),
+                Paragraph(sval_str, body_style),
                 Paragraph(_sanitize(contrib), body_style)
             ])
 
-        shap_table = Table(shap_table_rows, colWidths=[120, 90, 80, 197])
+        shap_table = Table(shap_table_rows, colWidths=[110, 95, 85, 197])
         shap_table.setStyle(TableStyle([
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
             ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
@@ -389,6 +434,13 @@ def generate_incident_pdf(incident: Any) -> bytes:
             ('RIGHTPADDING', (0, 0), (-1, -1), 5),
         ]))
         story.append(shap_table)
+
+        # Zero-day context if present in SHAP explanation
+        zd_ctx = shap_data.get("zero_day_context")
+        if isinstance(zd_ctx, dict) and zd_ctx.get("disclaimer"):
+            story.append(Spacer(1, 3))
+            story.append(Paragraph(f"<b>Zero-Day Attribution Note:</b> {_sanitize(zd_ctx.get('disclaimer'))}", caption_style))
+
         story.append(Spacer(1, 3))
         story.append(Paragraph(
             "<i>Note: SHAP values represent localized model feature contributions toward the predicted class. "
@@ -400,50 +452,192 @@ def generate_incident_pdf(incident: Any) -> bytes:
             "<i>SHAP explanation was not generated or associated with this incident.</i>",
             body_style
         ))
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 6))
 
     # -------------------------------------------------------------------------
     # F. RAG-Based Security Intelligence Analysis
     # -------------------------------------------------------------------------
     story.append(Paragraph("5. Threat Intelligence & RAG Cybersecurity Analysis", h1_style))
-    rag_data = getattr(incident, "security_analysis", None)
+    rag_raw = getattr(incident, "security_analysis", None)
+    rag_data = _parse_json_field(rag_raw)
 
-    if isinstance(rag_data, dict) and rag_data.get("threat_overview"):
-        overview = rag_data.get("threat_overview", {})
+    if isinstance(rag_data, dict) and (rag_data.get("threat_overview") or rag_data.get("technical_analysis")):
+        overview = rag_data.get("threat_overview", {}) or {}
         analysis_body = str(overview.get("summary", "No summary provided."))
-        impact_body = str(overview.get("potential_impact", "Potential impact not specified."))
+        attack_category = str(overview.get("attack_category", "N/A"))
+        conf_interp = str(overview.get("confidence_interpretation", "N/A"))
+        severity = str(overview.get("severity_assessment", risk_level))
 
-        story.append(Paragraph("<b>Technical Analysis:</b>", body_bold))
-        story.append(Paragraph(_sanitize(analysis_body), body_style))
-        story.append(Spacer(1, 4))
+        # Overview Table
+        story.append(Paragraph("<b>Threat Overview & Severity Assessment:</b>", h2_style))
+        overview_grid = [
+            [
+                Paragraph("<b>Attack Category:</b>", body_style), Paragraph(_sanitize(attack_category), body_style),
+                Paragraph("<b>Assessed Severity:</b>", body_style), Paragraph(f"<b>{_sanitize(severity)}</b>", body_style)
+            ],
+            [
+                Paragraph("<b>Summary:</b>", body_style), Paragraph(_sanitize(analysis_body), body_style),
+                Paragraph("", body_style), Paragraph("", body_style)
+            ],
+            [
+                Paragraph("<b>Confidence Context:</b>", body_style), Paragraph(_sanitize(conf_interp), body_style),
+                Paragraph("", body_style), Paragraph("", body_style)
+            ]
+        ]
+        ov_table = Table(overview_grid, colWidths=[105, 138, 105, 139])
+        ov_table.setStyle(TableStyle([
+            ('SPAN', (1, 1), (3, 1)),
+            ('SPAN', (1, 2), (3, 2)),
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+            ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
+            ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#F1F5F9")),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ]))
+        story.append(ov_table)
+        story.append(Spacer(1, 5))
 
-        story.append(Paragraph("<b>Potential Organizational Impact:</b>", body_bold))
-        story.append(Paragraph(_sanitize(impact_body), body_style))
-        story.append(Spacer(1, 6))
+        # Technical Analysis Section
+        tech_analysis = rag_data.get("technical_analysis", {}) or {}
+        if isinstance(tech_analysis, dict):
+            story.append(Paragraph("<b>Technical Analysis Details:</b>", h2_style))
+            ids_obs = tech_analysis.get("ids_observations")
+            shap_fa = tech_analysis.get("shap_feature_analysis")
+            ano_fa = tech_analysis.get("anomaly_status_analysis")
 
-        # Mitigations
-        mitigations = rag_data.get("mitigation_recommendations", [])
+            if ids_obs:
+                story.append(Paragraph(f"• <b>IDS Observations:</b> {_sanitize(ids_obs)}", body_style))
+            if shap_fa:
+                story.append(Paragraph(f"• <b>SHAP Feature Analysis:</b> {_sanitize(shap_fa)}", body_style))
+            if ano_fa:
+                story.append(Paragraph(f"• <b>Anomaly Status Analysis:</b> {_sanitize(ano_fa)}", body_style))
+            story.append(Spacer(1, 5))
+
+        # Potential Impact
+        pot_impact = rag_data.get("potential_impact", {}) or {}
+        if isinstance(pot_impact, dict) and (pot_impact.get("technical_impact") or pot_impact.get("operational_impact")):
+            story.append(Paragraph("<b>Potential Impact:</b>", h2_style))
+            tech_imp = pot_impact.get("technical_impact")
+            oper_imp = pot_impact.get("operational_impact")
+            if tech_imp:
+                story.append(Paragraph(f"• <b>Technical Impact:</b> {_sanitize(tech_imp)}", body_style))
+            if oper_imp:
+                story.append(Paragraph(f"• <b>Operational Impact:</b> {_sanitize(oper_imp)}", body_style))
+            story.append(Spacer(1, 5))
+
+        # Recommended Mitigations
+        mitigations = rag_data.get("recommended_mitigations") or rag_data.get("mitigation_recommendations") or []
         if mitigations and isinstance(mitigations, list):
-            story.append(Paragraph("<b>Recommended Defensive Mitigations:</b>", body_bold))
+            story.append(Paragraph("<b>Recommended Defensive Mitigations:</b>", h2_style))
+            mit_rows = [
+                [
+                    Paragraph("<b>Priority</b>", body_bold),
+                    Paragraph("<b>Action / Recommendation</b>", body_bold),
+                    Paragraph("<b>Reference</b>", body_bold)
+                ]
+            ]
             for idx, rec in enumerate(mitigations, 1):
-                rec_title = rec.get("action", f"Mitigation {idx}")
-                rec_desc = rec.get("description", "")
-                rec_urgency = rec.get("urgency", "MEDIUM")
-                item_text = f"• <b>[{_sanitize(rec_urgency)}] {_sanitize(rec_title)}:</b> {_sanitize(rec_desc)}"
-                story.append(Paragraph(item_text, body_style))
-            story.append(Spacer(1, 6))
+                prio = str(rec.get("priority") or rec.get("urgency") or "MEDIUM").upper()
+                action_text = str(rec.get("action") or rec.get("description") or f"Mitigation {idx}")
+                ref_text = str(rec.get("source_reference") or rec.get("reference_id") or "N/A")
 
-        # Retrieved Evidence Citations
-        citations = rag_data.get("supporting_evidence", [])
-        if citations and isinstance(citations, list):
-            story.append(Paragraph("<b>Authoritative Knowledge Citations (MITRE / CISA / NIST):</b>", body_bold))
-            for cite in citations[:4]:
-                src_name = cite.get("source_name", "Knowledge Base")
-                doc_id = cite.get("document_id", "ID-Unknown")
-                snippet = cite.get("excerpt", "")
-                cite_text = f"• <b>{_sanitize(src_name)} ({_sanitize(doc_id)}):</b> \"{_sanitize(snippet[:180])}...\""
-                story.append(Paragraph(cite_text, caption_style))
+                if prio == "IMMEDIATE":
+                    prio_color = "#DC2626"
+                elif prio in ("SHORT_TERM", "HIGH"):
+                    prio_color = "#EA580C"
+                else:
+                    prio_color = "#2563EB"
+
+                mit_rows.append([
+                    Paragraph(f"<font color='{prio_color}'><b>{_sanitize(prio)}</b></font>", body_style),
+                    Paragraph(_sanitize(action_text), body_style),
+                    Paragraph(f"<code>{_sanitize(ref_text)}</code>", caption_style)
+                ])
+
+            mit_table = Table(mit_rows, colWidths=[75, 335, 77])
+            mit_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
+                ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#F1F5F9")),
+                ('TOPPADDING', (0, 0), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                ('LEFTPADDING', (0, 0), (-1, -1), 5),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+            ]))
+            story.append(mit_table)
+            story.append(Spacer(1, 5))
+
+        # Retrieved Cybersecurity Evidence (MITRE ATT&CK / CISA KEV / NIST SP 800-61)
+        evidence = rag_data.get("supporting_evidence") or rag_data.get("retrieved_evidence") or []
+        if evidence and isinstance(evidence, list):
+            story.append(Paragraph("<b>Retrieved Authoritative Evidence (MITRE ATT&CK / CISA / NIST):</b>", h2_style))
+            ev_rows = [
+                [
+                    Paragraph("<b>Ref ID / Source</b>", body_bold),
+                    Paragraph("<b>Evidence Title & Excerpt</b>", body_bold),
+                    Paragraph("<b>Similarity</b>", body_bold)
+                ]
+            ]
+            for cite in evidence[:5]:
+                src_name = cite.get("source") or cite.get("source_name") or "Knowledge Base"
+                ref_id = cite.get("reference_id") or cite.get("document_id") or cite.get("citation_id") or "N/A"
+                title = cite.get("title") or "Security Citation"
+                excerpt = cite.get("relevant_excerpt") or cite.get("excerpt") or ""
+                url = cite.get("url") or ""
+                try:
+                    sim = float(cite.get("similarity_score", 0.0))
+                    sim_str = f"{sim:.4f}"
+                except Exception:
+                    sim_str = str(cite.get("similarity_score", "N/A"))
+
+                # Include clickable hyperlink if URL available
+                if url:
+                    ref_disp = f"<b>{_sanitize(ref_id)}</b><br/><font size='7' color='#475569'>{_sanitize(src_name)}</font><br/><a href='{url}'><font color='#1D4ED8' size='6.5'><u>View Reference</u></font></a>"
+                else:
+                    ref_disp = f"<b>{_sanitize(ref_id)}</b><br/><font size='7' color='#475569'>{_sanitize(src_name)}</font>"
+
+                content_disp = f"<b>{_sanitize(title)}</b><br/><font size='7.5' color='#334155'>\"{_sanitize(excerpt[:200])}{'...' if len(excerpt) > 200 else ''}\"</font>"
+
+                ev_rows.append([
+                    Paragraph(ref_disp, body_style),
+                    Paragraph(content_disp, body_style),
+                    Paragraph(sim_str, body_style)
+                ])
+
+            ev_table = Table(ev_rows, colWidths=[105, 322, 60])
+            ev_table.setStyle(TableStyle([
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor("#E2E8F0")),
+                ('BOX', (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                ('INNERGRID', (0, 0), (-1, -1), 0.5, colors.HexColor("#F1F5F9")),
+                ('TOPPADDING', (0, 0), (-1, -1), 3),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+                ('LEFTPADDING', (0, 0), (-1, -1), 5),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+            ]))
+            story.append(ev_table)
+            story.append(Spacer(1, 5))
+
+        # Uncertainties and Limitations
+        limits = rag_data.get("uncertainties_and_limitations") or rag_data.get("uncertainty_and_limitations") or []
+        if limits and isinstance(limits, list):
+            story.append(Paragraph("<b>Uncertainty & Analysis Limitations:</b>", h2_style))
+            for lim in limits:
+                story.append(Paragraph(f"• {_sanitize(str(lim))}", caption_style))
             story.append(Spacer(1, 4))
+
+        # Zero-Day Disclaimer if present
+        zd_disc = rag_data.get("zero_day_disclaimer")
+        if zd_disc:
+            story.append(Paragraph(f"<font color='#B45309'><b>{_sanitize(zd_disc)}</b></font>", caption_style))
+            story.append(Spacer(1, 4))
+
+        # Metadata footer: Model provider & model name
+        provider = rag_data.get("analysis_provider") or rag_data.get("model_provider") or "Local RAG"
+        model_name = rag_data.get("model_name") or "llama-3.3-70b-versatile"
+        meta_note = f"Synthesis Provider: <b>{_sanitize(provider)}</b> | Model: <b>{_sanitize(model_name)}</b> | Knowledge Base: FAISS Inner-Product Flat Index (4,485 Canonical Chunks)"
+        story.append(Paragraph(meta_note, caption_style))
 
     else:
         story.append(Paragraph(
@@ -452,12 +646,13 @@ def generate_incident_pdf(incident: Any) -> bytes:
             "with this incident ID.</i>",
             body_style
         ))
-    story.append(Spacer(1, 8))
+    story.append(Spacer(1, 6))
 
     # -------------------------------------------------------------------------
     # G. Network Flow Feature Snapshot
     # -------------------------------------------------------------------------
-    flow_features = getattr(incident, "flow_features", None)
+    flow_features_raw = getattr(incident, "flow_features", None)
+    flow_features = _parse_json_field(flow_features_raw)
     if isinstance(flow_features, dict) and flow_features:
         story.append(Paragraph("6. Network Traffic Flow Attributes (NSL-KDD 41 Features)", h1_style))
 
@@ -490,13 +685,13 @@ def generate_incident_pdf(incident: Any) -> bytes:
             ('RIGHTPADDING', (0, 0), (-1, -1), 4),
         ]))
         story.append(flow_table)
-        story.append(Spacer(1, 8))
+        story.append(Spacer(1, 6))
 
     # -------------------------------------------------------------------------
     # H. Disclaimer Notice
     # -------------------------------------------------------------------------
     story.append(KeepTogether([
-        HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#CBD5E1"), spaceBefore=6, spaceAfter=6),
+        HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#CBD5E1"), spaceBefore=4, spaceAfter=4),
         Paragraph("<b>Legal & Operational Disclaimer:</b>", body_bold),
         Paragraph(
             "This automated security assessment was synthesized by the Federated Transformer IDS platform using "
