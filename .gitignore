@@ -20,3 +20,9 @@ token.json
 
 # Temporary files
 *.log
+*.db
+
+# Local and generated files
+scratch/
+test_explain.py
+data/knowledge_base/raw/

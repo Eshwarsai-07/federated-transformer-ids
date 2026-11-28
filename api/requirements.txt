@@ -7,3 +7,13 @@ scikit-learn
 scipy
 joblib
 pydantic
+shap
+pypdf>=5.0.0
+sentence-transformers
+faiss-cpu
+groq
+python-multipart
+pyjwt
+argon2-cffi
+sqlalchemy
+reportlab>=4.0.0
